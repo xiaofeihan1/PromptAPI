@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Prompt API - Model Timing Test</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet"/>
+<link href="style.css" rel="stylesheet"/>
+<script src="test.js" defer></script>
+</head>
+<body class="flex flex-col h-screen">
+<header class="terminal-header p-4 flex justify-between items-center">
+<div class="flex items-center space-x-4">
+    <div class="flex items-center space-x-2">
+        <span id="model-icon" class="material-icons text-yellow-400">hourglass_empty</span>
+        <span id="model-status" class="text-sm" aria-live="polite">Model: Checking availability...</span>
+    </div>
+</div>
+<nav class="flex items-center space-x-6 text-sm">
+<a class="hover:text-blue-400 transition-colors" href="index.htm">Chat</a>
+<a class="hover:text-blue-400 transition-colors" href="speed.htm">Speed</a>
+<a class="hover:text-blue-400 transition-colors" href="quality.htm">Quality</a>
+<a class="hover:text-blue-400 transition-colors" href="task_api.htm">Tasks</a>
+<a class="hover:text-blue-400 transition-colors" href="test.htm">Test</a>
+</nav>
+</header>
+<main class="flex-grow p-6 flex flex-col overflow-y-auto overflow-x-hidden bg-gray-900">
+    <div class="container">
+        <h1 class="text-3xl font-semibold text-gray-200 mb-3">Model Timing Test</h1>
+        <p class="text-gray-400 mb-8">
+            Measures model/session load time and time to first token separately using the prompt <strong>"Hi"</strong>.
+            The model is created only when you run the test.
+        </p>
+
+        <div class="flex space-x-4 mb-8">
+            <button id="run-test" class="btn btn-primary">Run test</button>
+        </div>
+
+        <div class="bg-gray-850 rounded-lg border border-gray-700 p-6">
+            <table class="w-full text-sm">
+                <tr class="border-b border-gray-700">
+                    <td class="p-4">
+                        <h2 class="text-lg font-semibold text-gray-200">Model/session load</h2>
+                        <p class="text-gray-400 text-sm mt-2">Elapsed time for <code>LanguageModel.create()</code>.</p>
+                    </td>
+                    <td class="p-4 text-right">
+                        <span id="load-time" class="text-3xl text-blue-400">--</span>
+                        <span class="text-gray-400">ms</span>
+                    </td>
+                </tr>
+                <tr class="border-b border-gray-700">
+                    <td class="p-4">
+                        <h2 class="text-lg font-semibold text-gray-200">Time to first token (TTFT)</h2>
+                        <p class="text-gray-400 text-sm mt-2">Elapsed time from <code>promptStreaming("Hi")</code> to the first chunk.</p>
+                    </td>
+                    <td class="p-4 text-right">
+                        <span id="ttft" class="text-3xl text-blue-400">--</span>
+                        <span class="text-gray-400">ms</span>
+                    </td>
+                </tr>
+                <tr>
+                    <td class="p-4">
+                        <h2 class="text-lg font-semibold text-gray-200">Total</h2>
+                        <p class="text-gray-400 text-sm mt-2">Model/session load plus TTFT.</p>
+                    </td>
+                    <td class="p-4 text-right">
+                        <span id="total-time" class="text-3xl text-blue-400">--</span>
+                        <span class="text-gray-400">ms</span>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <div class="bg-gray-850 rounded-lg border border-gray-700 p-4 mt-2">
+            <span class="text-gray-400 text-sm">First chunk: </span>
+            <span id="first-chunk" class="text-sm">--</span>
+        </div>
+        <p id="test-message" class="text-sm text-gray-400 mt-2" role="status" aria-live="polite">
+            Checking whether the Prompt API is available...
+        </p>
+    </div>
+</main>
+<footer class="terminal-footer p-3 text-xs text-gray-400 flex justify-center items-center space-x-6">
+    <span>Test Status: <span id="test-status">Ready</span></span>
+</footer>
+</body>
+</html>
