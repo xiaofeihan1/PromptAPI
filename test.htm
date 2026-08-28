@@ -13,8 +13,8 @@
 <header class="terminal-header p-4 flex justify-between items-center">
 <div class="flex items-center space-x-4">
     <div class="flex items-center space-x-2">
-        <span id="model-icon" class="material-icons text-yellow-400">hourglass_empty</span>
-        <span id="model-status" class="text-sm" aria-live="polite">Model: Checking availability...</span>
+        <span id="model-icon" class="material-icons text-gray-400">help</span>
+        <span id="model-status" class="text-sm" aria-live="polite">Model: Not checked</span>
     </div>
 </div>
 <nav class="flex items-center space-x-6 text-sm">
@@ -29,40 +29,63 @@
     <div class="container">
         <h1 class="text-3xl font-semibold text-gray-200 mb-3">Model Timing Test</h1>
         <p class="text-gray-400 mb-8">
-            Measures model/session load time and time to first token separately using the prompt <strong>"Hi"</strong>.
-            The model is created only when you run the test.
+            Measures availability, model/session creation, and time to first token separately using the prompt
+            <strong>"Hi"</strong>. No Prompt API call is made until you choose an action.
         </p>
 
         <div class="flex space-x-4 mb-8">
             <button id="run-test" class="btn btn-primary">Run test</button>
+            <button id="reset-test" class="btn btn-secondary">Reset</button>
         </div>
 
+        <h2 class="text-lg font-semibold text-gray-200 mb-3">Manual test</h2>
         <div class="bg-gray-850 rounded-lg border border-gray-700 p-6">
             <table class="w-full text-sm">
                 <tr class="border-b border-gray-700">
                     <td class="p-4">
-                        <h2 class="text-lg font-semibold text-gray-200">Model/session load</h2>
-                        <p class="text-gray-400 text-sm mt-2">Elapsed time for <code>LanguageModel.create()</code>.</p>
+                        <h3 class="text-lg font-semibold text-gray-200">1. Check availability</h3>
+                        <p class="text-gray-400 text-sm mt-2">Times only <code>await LanguageModel.availability()</code>.</p>
+                        <p class="text-sm mt-2">Result: <span id="availability-result">--</span></p>
                     </td>
                     <td class="p-4 text-right">
-                        <span id="load-time" class="text-3xl text-blue-400">--</span>
+                        <button id="check-availability" class="btn btn-secondary mb-3">Check availability</button>
+                        <div>
+                        <span id="availability-time" class="text-3xl text-blue-400">--</span>
                         <span class="text-gray-400">ms</span>
+                        </div>
                     </td>
                 </tr>
                 <tr class="border-b border-gray-700">
                     <td class="p-4">
-                        <h2 class="text-lg font-semibold text-gray-200">Time to first token (TTFT)</h2>
-                        <p class="text-gray-400 text-sm mt-2">Elapsed time from <code>promptStreaming("Hi")</code> to the first chunk.</p>
+                        <h3 class="text-lg font-semibold text-gray-200">2. Create model/session</h3>
+                        <p class="text-gray-400 text-sm mt-2">Times only <code>await LanguageModel.create(...)</code>.</p>
                     </td>
                     <td class="p-4 text-right">
+                        <button id="create-session" class="btn btn-secondary mb-3" disabled>Create model/session</button>
+                        <div>
+                        <span id="load-time" class="text-3xl text-blue-400">--</span>
+                        <span class="text-gray-400">ms</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="border-b border-gray-700">
+                    <td class="p-4">
+                        <h3 class="text-lg font-semibold text-gray-200">3. Prompt "Hi" and get first token</h3>
+                        <p class="text-gray-400 text-sm mt-2">Times from <code>promptStreaming("Hi")</code> through receipt of the first chunk.</p>
+                        <p class="text-sm mt-2">First chunk: <span id="first-chunk">--</span></p>
+                    </td>
+                    <td class="p-4 text-right">
+                        <button id="prompt-session" class="btn btn-secondary mb-3" disabled>Prompt "Hi"</button>
+                        <div>
                         <span id="ttft" class="text-3xl text-blue-400">--</span>
                         <span class="text-gray-400">ms</span>
+                        </div>
                     </td>
                 </tr>
                 <tr>
                     <td class="p-4">
-                        <h2 class="text-lg font-semibold text-gray-200">Total</h2>
-                        <p class="text-gray-400 text-sm mt-2">Model/session load plus TTFT.</p>
+                        <h3 class="text-lg font-semibold text-gray-200">Total measured time</h3>
+                        <p class="text-gray-400 text-sm mt-2">Sum of the completed availability, create, and TTFT measurements.</p>
                     </td>
                     <td class="p-4 text-right">
                         <span id="total-time" class="text-3xl text-blue-400">--</span>
@@ -72,12 +95,8 @@
             </table>
         </div>
 
-        <div class="bg-gray-850 rounded-lg border border-gray-700 p-4 mt-2">
-            <span class="text-gray-400 text-sm">First chunk: </span>
-            <span id="first-chunk" class="text-sm">--</span>
-        </div>
         <p id="test-message" class="text-sm text-gray-400 mt-2" role="status" aria-live="polite">
-            Checking whether the Prompt API is available...
+            Choose Run test for the complete flow, or start with Check availability for manual execution.
         </p>
     </div>
 </main>

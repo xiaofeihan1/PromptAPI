@@ -8,7 +8,14 @@ function getLanguageModel() {
 const PROMPT = "Hi";
 let activeSession = null;
 let activeController = null;
-let runNumber = 0;
+let operationNumber = 0;
+let availabilityResult = null;
+let busy = false;
+const measurements = {
+    availability: null,
+    create: null,
+    ttft: null
+};
 
 const elements = {};
 
@@ -32,15 +39,35 @@ function setTestState(state, message) {
     elements.testStatus.className =
         state === "Running" ? "text-yellow-400" :
         state === "Error" ? "text-red-400" :
+        state === "Blocked" ? "text-yellow-400" :
         state === "Complete" ? "text-green-400" : "";
     elements.testMessage.innerText = message;
 }
 
+function updateTotal() {
+    const completed = Object.values(measurements).filter(value => value !== null);
+    elements.totalTime.innerText = completed.length
+        ? completed.reduce((total, value) => total + value, 0).toFixed(2)
+        : "--";
+}
+
 function clearResults() {
+    measurements.availability = null;
+    measurements.create = null;
+    measurements.ttft = null;
+    elements.availabilityTime.innerText = "--";
+    elements.availabilityResult.innerText = "--";
     elements.loadTime.innerText = "--";
     elements.ttft.innerText = "--";
-    elements.totalTime.innerText = "--";
     elements.firstChunk.innerText = "--";
+    updateTotal();
+}
+
+function updateControls() {
+    elements.runButton.disabled = busy;
+    elements.checkAvailabilityButton.disabled = busy;
+    elements.createSessionButton.disabled = busy || availabilityResult !== "available";
+    elements.promptSessionButton.disabled = busy || !activeSession;
 }
 
 async function destroyActiveSession() {
@@ -56,18 +83,21 @@ async function destroyActiveSession() {
     }
 }
 
-async function getAvailability(languageModel) {
-    if (!languageModel || typeof languageModel.availability !== "function") {
-        return "unavailable";
+function requireLanguageModel() {
+    const languageModel = getLanguageModel();
+    if (!languageModel ||
+        typeof languageModel.availability !== "function" ||
+        typeof languageModel.create !== "function") {
+        throw new Error("Prompt API is not detected in this browser.");
     }
-    return languageModel.availability();
+    return languageModel;
 }
 
 function explainAvailability(availability) {
     switch (availability) {
         case "available":
             setModelStatus("available", "Model: Available");
-            return "The model is available. Click Run test to begin.";
+            return "The model is available. You can create a model/session.";
         case "downloadable":
             setModelStatus("downloadable", "Model: Downloadable");
             return "The model must be downloaded first. This page will not start the download.";
@@ -80,59 +110,87 @@ function explainAvailability(availability) {
     }
 }
 
-async function refreshAvailability() {
-    const languageModel = getLanguageModel();
-    if (!languageModel) {
-        setModelStatus("unavailable", "Model: Prompt API not detected");
-        setTestState("Ready", "Enable the Prompt API in a supported browser before running this test.");
-        return;
-    }
+function beginOperation(message) {
+    const operation = ++operationNumber;
+    busy = true;
+    setTestState("Running", message);
+    updateControls();
+    return operation;
+}
 
-    try {
-        const availability = await getAvailability(languageModel);
-        setTestState("Ready", explainAvailability(availability));
-    } catch (error) {
-        setModelStatus("error", "Model: Availability check failed");
-        setTestState("Error", `Could not check model availability: ${error.message || error}`);
+function finishOperation(operation) {
+    if (operation === operationNumber) {
+        busy = false;
+        updateControls();
     }
 }
 
-async function runTest() {
-    const thisRun = ++runNumber;
-    elements.runButton.disabled = true;
-    clearResults();
-    setTestState("Running", "Stopping any prior session...");
+async function measureAvailability(operation) {
+    const languageModel = requireLanguageModel();
+    const start = performance.now();
+    try {
+        const result = await languageModel.availability();
+        const elapsed = performance.now() - start;
+        if (operation !== operationNumber) {
+            return null;
+        }
+        availabilityResult = result;
+        measurements.availability = elapsed;
+        elements.availabilityTime.innerText = elapsed.toFixed(2);
+        elements.availabilityResult.innerText = result;
+        updateTotal();
+        return result;
+    } catch (error) {
+        if (operation === operationNumber) {
+            const elapsed = performance.now() - start;
+            measurements.availability = elapsed;
+            elements.availabilityTime.innerText = elapsed.toFixed(2);
+            elements.availabilityResult.innerText = "Error";
+            updateTotal();
+        }
+        throw error;
+    }
+}
+
+async function measureCreate(operation) {
+    const languageModel = requireLanguageModel();
+    activeController = new AbortController();
+    const controller = activeController;
+    const start = performance.now();
 
     try {
-        await destroyActiveSession();
-
-        const languageModel = getLanguageModel();
-        if (!languageModel) {
-            throw new Error("Prompt API is not detected in this browser.");
+        const session = await languageModel.create({ signal: controller.signal });
+        const elapsed = performance.now() - start;
+        if (operation !== operationNumber) {
+            if (typeof session.destroy === "function") {
+                await session.destroy();
+            }
+            return false;
         }
 
-        setTestState("Running", "Checking model availability...");
-        const availability = await getAvailability(languageModel);
-        const availabilityMessage = explainAvailability(availability);
-        if (availability !== "available") {
-            setTestState("Error", availabilityMessage);
-            return;
+        activeSession = session;
+        measurements.create = elapsed;
+        elements.loadTime.innerText = elapsed.toFixed(2);
+        updateTotal();
+        return true;
+    } catch (error) {
+        if (operation === operationNumber) {
+            const elapsed = performance.now() - start;
+            measurements.create = elapsed;
+            elements.loadTime.innerText = elapsed.toFixed(2);
+            updateTotal();
         }
+        throw error;
+    }
+}
 
-        activeController = new AbortController();
-        setTestState("Running", "Creating model session...");
-        const loadStart = performance.now();
-        activeSession = await languageModel.create({ signal: activeController.signal });
-        const loadTime = performance.now() - loadStart;
+async function measurePrompt(operation) {
+    if (!activeSession) {
+        throw new Error("Create a model/session before prompting.");
+    }
 
-        if (thisRun !== runNumber) {
-            return;
-        }
-
-        elements.loadTime.innerText = loadTime.toFixed(2);
-        setTestState("Running", `Prompting exactly "${PROMPT}" and waiting for the first chunk...`);
-
-        const ttftStart = performance.now();
+    const start = performance.now();
+    try {
         const stream = activeSession.promptStreaming(PROMPT);
         let firstChunk;
         for await (const chunk of stream) {
@@ -140,29 +198,176 @@ async function runTest() {
             break;
         }
 
+        const elapsed = performance.now() - start;
+        if (operation !== operationNumber) {
+            return false;
+        }
+
         if (firstChunk === undefined) {
             throw new Error("The response stream ended before producing a chunk.");
         }
 
-        const ttft = performance.now() - ttftStart;
-        elements.ttft.innerText = ttft.toFixed(2);
-        elements.totalTime.innerText = (loadTime + ttft).toFixed(2);
+        measurements.ttft = elapsed;
+        elements.ttft.innerText = elapsed.toFixed(2);
         elements.firstChunk.innerText = String(firstChunk);
-        setTestState("Complete", `Completed with prompt "${PROMPT}".`);
+        updateTotal();
+        return true;
     } catch (error) {
-        if (error.name === "AbortError" && thisRun !== runNumber) {
+        if (operation === operationNumber) {
+            const elapsed = performance.now() - start;
+            measurements.ttft = elapsed;
+            elements.ttft.innerText = elapsed.toFixed(2);
+            updateTotal();
+        }
+        throw error;
+    }
+}
+
+function showOperationError(operation, error, context) {
+    if (operation === operationNumber) {
+        if (error.name !== "AbortError") {
+            setModelStatus("error", `Model: ${context} failed`);
+            setTestState("Error", `${context} failed: ${error.message || error}`);
+        }
+    }
+}
+
+async function checkAvailability() {
+    const operation = beginOperation("Stopping any prior session...");
+    try {
+        await destroyActiveSession();
+        if (operation !== operationNumber) {
             return;
         }
-        setModelStatus("error", "Model: Test failed");
-        setTestState("Error", error.message || String(error));
+
+        clearResults();
+        availabilityResult = null;
+        setTestState("Running", "Checking model availability...");
+        const result = await measureAvailability(operation);
+        if (result === null) {
+            return;
+        }
+
+        const message = explainAvailability(result);
+        setTestState(result === "available" ? "Ready" : "Blocked", message);
+    } catch (error) {
+        showOperationError(operation, error, "Availability check");
     } finally {
-        if (thisRun === runNumber) {
+        finishOperation(operation);
+    }
+}
+
+async function createSession() {
+    if (availabilityResult !== "available") {
+        return;
+    }
+
+    const operation = beginOperation("Creating model/session...");
+    try {
+        await destroyActiveSession();
+        if (operation !== operationNumber) {
+            return;
+        }
+
+        measurements.create = null;
+        measurements.ttft = null;
+        elements.loadTime.innerText = "--";
+        elements.ttft.innerText = "--";
+        elements.firstChunk.innerText = "--";
+        updateTotal();
+        if (await measureCreate(operation)) {
+            setTestState("Ready", "Model/session created. You can now prompt \"Hi\".");
+        }
+    } catch (error) {
+        showOperationError(operation, error, "Model/session creation");
+    } finally {
+        finishOperation(operation);
+    }
+}
+
+async function promptSession() {
+    if (!activeSession) {
+        return;
+    }
+
+    const operation = beginOperation(`Prompting exactly "${PROMPT}" and waiting for the first chunk...`);
+    try {
+        measurements.ttft = null;
+        elements.ttft.innerText = "--";
+        elements.firstChunk.innerText = "--";
+        updateTotal();
+        if (await measurePrompt(operation)) {
+            setTestState("Complete", `Received the first chunk for prompt "${PROMPT}".`);
+        }
+    } catch (error) {
+        showOperationError(operation, error, "Prompt");
+    } finally {
+        finishOperation(operation);
+    }
+}
+
+async function runTest() {
+    const operation = beginOperation("Stopping any prior session...");
+    try {
+        await destroyActiveSession();
+        if (operation !== operationNumber) {
+            return;
+        }
+
+        clearResults();
+        availabilityResult = null;
+        setTestState("Running", "Checking model availability...");
+        const result = await measureAvailability(operation);
+        if (result === null) {
+            return;
+        }
+
+        const availabilityMessage = explainAvailability(result);
+        if (result !== "available") {
+            setTestState("Blocked", availabilityMessage);
+            return;
+        }
+
+        setTestState("Running", "Creating model/session...");
+        if (!await measureCreate(operation)) {
+            return;
+        }
+
+        setTestState("Running", `Prompting exactly "${PROMPT}" and waiting for the first chunk...`);
+        if (await measurePrompt(operation)) {
+            setTestState("Complete", `Completed all steps with prompt "${PROMPT}".`);
+        }
+    } catch (error) {
+        showOperationError(operation, error, "Test");
+    } finally {
+        if (operation === operationNumber) {
             try {
                 await destroyActiveSession();
             } catch (error) {
-                setTestState("Error", `Test finished, but the model session could not be destroyed: ${error.message || error}`);
+                setTestState("Error", `Test completed, but session cleanup failed: ${error.message || error}`);
             }
-            elements.runButton.disabled = false;
+        }
+        finishOperation(operation);
+    }
+}
+
+async function resetTest() {
+    const operation = ++operationNumber;
+    busy = true;
+    updateControls();
+    try {
+        await destroyActiveSession();
+        clearResults();
+        availabilityResult = null;
+        setModelStatus("unknown", "Model: Not checked");
+        setTestState("Ready", "Choose Run test for the complete flow, or start with Check availability for manual execution.");
+    } catch (error) {
+        setModelStatus("error", "Model: Reset failed");
+        setTestState("Error", `Reset failed: ${error.message || error}`);
+    } finally {
+        if (operation === operationNumber) {
+            busy = false;
+            updateControls();
         }
     }
 }
@@ -171,6 +376,12 @@ window.addEventListener("DOMContentLoaded", () => {
     elements.modelIcon = document.getElementById("model-icon");
     elements.modelStatus = document.getElementById("model-status");
     elements.runButton = document.getElementById("run-test");
+    elements.resetButton = document.getElementById("reset-test");
+    elements.checkAvailabilityButton = document.getElementById("check-availability");
+    elements.createSessionButton = document.getElementById("create-session");
+    elements.promptSessionButton = document.getElementById("prompt-session");
+    elements.availabilityTime = document.getElementById("availability-time");
+    elements.availabilityResult = document.getElementById("availability-result");
     elements.loadTime = document.getElementById("load-time");
     elements.ttft = document.getElementById("ttft");
     elements.totalTime = document.getElementById("total-time");
@@ -179,10 +390,14 @@ window.addEventListener("DOMContentLoaded", () => {
     elements.testStatus = document.getElementById("test-status");
 
     elements.runButton.addEventListener("click", runTest);
+    elements.resetButton.addEventListener("click", resetTest);
+    elements.checkAvailabilityButton.addEventListener("click", checkAvailability);
+    elements.createSessionButton.addEventListener("click", createSession);
+    elements.promptSessionButton.addEventListener("click", promptSession);
     window.addEventListener("pagehide", () => {
-        runNumber++;
+        operationNumber++;
         void destroyActiveSession();
     });
 
-    void refreshAvailability();
+    updateControls();
 });
